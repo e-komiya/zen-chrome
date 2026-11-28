@@ -1,0 +1,15 @@
+{
+  "name": "zen-chrome",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zen Browser 風のピンと Essentials を Chrome のサイドパネルで",
+  "type": "module",
+  "scripts": {
+    "icons": "node scripts/gen-icons.mjs",
+    "build": "node scripts/build.mjs",
+    "watch": "node --watch-path=src --watch-preserve-output scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
