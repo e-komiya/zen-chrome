@@ -1,5 +1,8 @@
 // サイドパネル本体。状態はすべて chrome.storage.local にあり、
 // ここは「表示 + 編集して保存」だけを行う（状態の持ち主は store.js）。
+// 「開いているか」の判定はタブ ID の対応表 (lib/tabmap.js, storage.session) で行う。
+// URL 一致だと、開いたタブが遷移した瞬間に「開いていない」扱いになり
+// 二重にタブを作ってしまうため。
 
 import {
   DEFAULT_SETTINGS,
@@ -11,6 +14,7 @@ import {
   saveState,
   watchState,
 } from './lib/store.js';
+import { aliveTabMap, watchTabMap } from './lib/tabmap.js';
 import { attachReorder } from './lib/reorder.js';
 
 const els = {
@@ -27,12 +31,13 @@ const els = {
   confirmDialog: document.getElementById('confirm-dialog'),
   confirmMessage: document.getElementById('confirm-message'),
   restoreToggle: document.getElementById('restore-toggle'),
+  reopenToggle: document.getElementById('reopen-toggle'),
   toast: document.getElementById('toast'),
 };
 
 let state = { version: 1, pins: [], essentials: [], settings: { ...DEFAULT_SETTINGS } };
-let openTabUrls = new Set();
-let openTabByUrl = new Map();
+// 正規化 URL → 開いているタブ ID（対応表ベース。遷移しても外れない）
+let openTabsByMap = new Map();
 
 function announce(message) {
   els.toast.textContent = '';
@@ -88,8 +93,8 @@ function monogramNode(url) {
   return span;
 }
 
-/** 1 行 = ファビコン + タイトル + 補助情報。クリックで開く。 */
-function buildRow({ url, title, favIconUrl, id, opened, onOpen }) {
+/** 1 行 = ファビコン + タイトル + 補助情報。クリックで開閉、中クリックで固定 URL へ戻す。 */
+function buildRow({ url, title, favIconUrl, id, opened, onOpen, onReset }) {
   const li = document.createElement('li');
   li.className = 'row';
   if (id) li.dataset.id = id;
@@ -116,6 +121,15 @@ function buildRow({ url, title, favIconUrl, id, opened, onOpen }) {
 
   button.append(faviconNode(url, favIconUrl), label, dot);
   button.addEventListener('click', onOpen);
+  // 中クリック = Zen のリセット相当: 対応タブを固定 URL へ戻す
+  if (onReset) {
+    button.addEventListener('auxclick', (event) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onReset();
+    });
+  }
   li.append(button);
   return li;
 }
@@ -129,8 +143,9 @@ function renderPins() {
       title: pin.title,
       favIconUrl: pin.favIconUrl,
       id: pin.id,
-      opened: openTabUrls.has(pin.url),
+      opened: openTabsByMap.has(pin.url),
       onOpen: () => openOrClose(pin.url),
+      onReset: () => resetToPinnedUrl(pin.url, pin.title),
     });
 
     const handle = document.createElement('button');
@@ -215,8 +230,9 @@ function renderEssentials() {
           url: entry.url,
           title: entry.title,
           favIconUrl: entry.favIconUrl,
-          opened: openTabUrls.has(entry.url),
+          opened: openTabsByMap.has(entry.url),
           onOpen: () => openOrClose(entry.url, set.name),
+          onReset: () => resetToPinnedUrl(entry.url, entry.title || set.name),
         }),
       );
     }
@@ -234,6 +250,7 @@ function render() {
   renderPins();
   renderEssentials();
   els.restoreToggle.checked = state.settings.restorePinsOnStartup;
+  els.reopenToggle.checked = state.settings.reopenOnTabClose;
 }
 
 // ---- タブ操作 ----
@@ -247,24 +264,32 @@ async function send(message) {
   }
 }
 
+/** 左クリック: 対応タブがあれば閉じる、無ければ開く（service worker に任せる）。 */
 async function openOrClose(url, label = '') {
-  const target = normalizeUrl(url);
-  const existing = openTabByUrl.get(target);
-
-  if (existing) {
-    // 開いているタブは「閉じる」。Zen のピンと同じ、消えない行き来。
-    await chrome.tabs.remove(existing.id).catch(() => {});
-    announce(`${label || 'タブ'}を閉じました`);
+  const name = label || 'タブ';
+  const result = await send({ type: 'toggle-url', url });
+  if (!result?.ok) {
+    announce(`${name}を操作できませんでした`);
     return;
   }
+  announce(result.closed ? `${name}を閉じました` : `${name}を開きました`);
+}
 
-  await send({ type: 'open-urls', urls: [url] });
-  announce(`${label || 'タブ'}を開きました`);
+/** 中クリック: 対応タブを固定 URL へ戻す（閉じていれば固定 URL で開く）。 */
+async function resetToPinnedUrl(url, label = '') {
+  const name = label || 'タブ';
+  const result = await send({ type: 'reset-url', url });
+  if (!result?.ok) {
+    announce(`${name}を戻せませんでした`);
+    return;
+  }
+  announce(result.reset ? `${name}を固定ページに戻しました` : `${name}を開きました`);
 }
 
 async function openSet(set) {
-  const urls = set.items.map((item) => item.url);
-  const toOpen = urls.filter((url) => !openTabByUrl.has(url));
+  const toOpen = set.items
+    .map((item) => normalizeUrl(item.url))
+    .filter((url) => url && !openTabsByMap.has(url));
   if (toOpen.length === 0) {
     announce(`${set.name} のタブはすべて開いています`);
     return;
@@ -273,16 +298,11 @@ async function openSet(set) {
   announce(`${set.name} を ${toOpen.length} タブ開きました`);
 }
 
+/** 対応表を読み直して表示を更新。タブの増減・対応表の変更のどちらでも呼ばれる。 */
 async function refreshOpenTabs() {
   const tabs = await chrome.tabs.query({});
-  openTabByUrl = new Map();
-  openTabUrls = new Set();
-  for (const tab of tabs) {
-    if (!tab.url || !isPinnableUrl(tab.url)) continue;
-    const url = normalizeUrl(tab.url);
-    openTabUrls.add(url);
-    if (tab.id != null && (!openTabByUrl.has(url) || tab.active)) openTabByUrl.set(url, tab);
-  }
+  const map = await aliveTabMap(tabs);
+  openTabsByMap = new Map(Object.entries(map));
   render();
 }
 
@@ -432,6 +452,18 @@ els.restoreToggle.addEventListener('change', async () => {
   announce(els.restoreToggle.checked ? '起動時の復元をオンにしました' : '起動時の復元をオフにしました');
 });
 
+els.reopenToggle.addEventListener('change', async () => {
+  await persist({
+    ...state,
+    settings: { ...state.settings, reopenOnTabClose: els.reopenToggle.checked },
+  });
+  announce(
+    els.reopenToggle.checked
+      ? '閉じたら開き直すをオンにしました'
+      : '閉じたら開き直すをオフにしました',
+  );
+});
+
 attachReorder(els.pins, { onCommit: reorderPins, announce });
 
 chrome.tabs.onCreated.addListener(refreshOpenTabs);
@@ -441,6 +473,10 @@ chrome.tabs.onUpdated.addListener((_id, info) => {
 });
 chrome.tabs.onActivated.addListener(refreshOpenTabs);
 chrome.windows.onFocusChanged.addListener(refreshOpenTabs);
+// service worker が対応表を書き換えた（開いた・閉じた・開き直した）追いかけ
+watchTabMap(() => {
+  refreshOpenTabs();
+});
 
 watchState((next) => {
   state = next;

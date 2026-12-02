@@ -5,6 +5,8 @@ export const STATE_KEY = 'zen.state.v1';
 
 export const DEFAULT_SETTINGS = {
   restorePinsOnStartup: false,
+  // タブバー側でピン/Essentials のタブが閉じられたら、固定 URL を裏で開き直す
+  reopenOnTabClose: true,
 };
 
 export function newId() {
