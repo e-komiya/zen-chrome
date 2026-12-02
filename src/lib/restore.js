@@ -2,6 +2,7 @@
 // 既に開いているタブは触らず、足りないピンだけ裏で開く（前面を奪わない）。
 
 import { loadState, normalizeUrl } from './store.js';
+import { setMappedTab } from './tabmap.js';
 
 export async function restorePinnedTabs() {
   const state = await loadState();
@@ -14,6 +15,7 @@ export async function restorePinnedTabs() {
   for (const pin of state.pins) {
     if (alreadyOpen.has(pin.url)) continue;
     const tab = await chrome.tabs.create({ url: pin.url, active: false });
+    await setMappedTab(pin.url, tab.id);
     alreadyOpen.add(pin.url);
     opened.push(tab.id);
   }
