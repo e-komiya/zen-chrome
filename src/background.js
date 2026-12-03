@@ -8,6 +8,7 @@ import { getPinUrl, setPinUrl, removePinTab, movePinTab } from './lib/pinmap.js'
 import { rebindPinnedTabs } from './lib/restore.js';
 import { captureSession, restoreSession } from './lib/session.js';
 import { waitForLoadComplete } from './lib/unload.js';
+import { unloadExpandedGroup, isExpansionTransition } from './lib/group-unload.js';
 
 // ツールバーのアイコン → 設定ページ
 chrome.action.onClicked.addListener(() => {
@@ -120,6 +121,44 @@ async function onTabRemoved(tabId, removeInfo) {
 
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   onTabRemoved(tabId, removeInfo).catch((error) => console.error('onRemoved failed', error));
+});
+
+// ---- タブグループ展開時に非アクティブタブをアンロード ----
+// 保存したタブグループを開く (onCreated・展開済み) と折りたたみ解除 (onUpdated
+// collapsed: true→false) を検知し、グループ内の非アクティブタブをロード完了後に
+// アンロードする (Item 42 のセッション復元と同じ unload.js の安全則)。
+// 展開済みグループの名前変更・移動で再アンロードしないよう、直前の折りたたみ
+// 状態を保持して遷移だけを拾う。SW のメモリは失われるが、その場合は次の
+// 折りたたみ→展開の遷移だけが拾える (拡張再起動直後の展開も onCreated で拾える)。
+
+const groupCollapsed = new Map();
+
+async function onGroupExpanded(groupId) {
+  const state = await loadState();
+  if (!state.settings.unloadGroupTabsOnExpand) return;
+  try {
+    const unloaded = await unloadExpandedGroup(groupId);
+    if (unloaded.length > 0) console.info('group tabs unloaded:', unloaded.length);
+  } catch (error) {
+    console.error('group unload failed', error);
+  }
+}
+
+chrome.tabGroups.onCreated.addListener((group) => {
+  groupCollapsed.set(group.id, group.collapsed);
+  if (!isExpansionTransition(undefined, group)) return;
+  onGroupExpanded(group.id).catch((error) => console.error('tabGroups.onCreated failed', error));
+});
+
+chrome.tabGroups.onUpdated.addListener((group) => {
+  const was = groupCollapsed.get(group.id);
+  groupCollapsed.set(group.id, group.collapsed);
+  if (!isExpansionTransition(was, group)) return;
+  onGroupExpanded(group.id).catch((error) => console.error('tabGroups.onUpdated failed', error));
+});
+
+chrome.tabGroups.onRemoved.addListener((group) => {
+  groupCollapsed.delete(group.id);
 });
 
 // ---- 起動 / インストール時 ----
