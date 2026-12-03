@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Zen Pins",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zen Browser 風のピンと Essentials を Chrome のサイドパネルで。ピンした URL はローカルに保存され、再起動後も残ります。",
   "minimum_chrome_version": "137",
   "permissions": ["storage", "tabs", "sidePanel", "favicon"],
