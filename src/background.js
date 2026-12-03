@@ -1,34 +1,52 @@
 // Service worker: Chrome 純正のピン留めタブを追跡し、閉じられたら固定時の URL で
-// ピン留めの裏タブとして開き直す (アンロード化)。
+// ピン留めの裏タブとして開き直す (アンロード化)。あわせてウィンドウ構成を
+// chrome.storage.local に記録し (セッション復元用)、設定がオンなら起動時に復元する。
 // UI は Chrome 純正の垂直タブ + その上部のピン留めセクション。この拡張は挙動だけを担う。
 
 import { loadState } from './lib/store.js';
 import { getPinUrl, setPinUrl, removePinTab, movePinTab } from './lib/pinmap.js';
 import { rebindPinnedTabs } from './lib/restore.js';
+import { captureSession, restoreSession } from './lib/session.js';
+import { waitForLoadComplete } from './lib/unload.js';
 
 // ツールバーのアイコン → 設定ページ
 chrome.action.onClicked.addListener(() => {
   chrome.runtime.openOptionsPage().catch(() => {});
 });
 
-/**
- * タブの実 URL が commit するまで待つ。discard は commit 前に行うと
- * surrogate が about:blank を担いで URL を失う (実測) ので、それの防止用。
- * 指定秒数以内に commit しなければ null を返す (その場合 discard は諦める)。
- */
-async function waitForUrlCommit(tabId, target, attempts = 12) {
-  const pattern = `${target}*`;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    const hit = (await chrome.tabs.query({ url: pattern }).catch(() => [])).find(
-      (t) => t.id === tabId && t.status === 'complete',
-    );
-    if (hit) return hit.id;
-    const current = await chrome.tabs.get(tabId).catch(() => null);
-    if (current && current.status === 'complete' && current.url && current.url !== 'about:blank') return current.id;
-  }
-  return null;
+// ---- セッションの記録 ----
+// タブ・ウィンドウの構成が変わったら、debounce を挟んで zen.session.v1 に保存する
+// (頻発するイベントで storage への書き込みが連打されないようにする)。
+// 記録は設定に関係なく常時行う (options のトグルは復元の ON/OFF のみ)。
+
+const SNAPSHOT_DEBOUNCE_MS = 1500;
+let snapshotTimer = null;
+
+function scheduleSnapshot() {
+  if (snapshotTimer) clearTimeout(snapshotTimer);
+  snapshotTimer = setTimeout(() => {
+    snapshotTimer = null;
+    captureSession().catch((error) => console.error('session capture failed', error));
+  }, SNAPSHOT_DEBOUNCE_MS);
 }
+
+chrome.tabs.onCreated.addListener(scheduleSnapshot);
+chrome.tabs.onRemoved.addListener(scheduleSnapshot);
+chrome.tabs.onMoved.addListener(scheduleSnapshot);
+chrome.tabs.onAttached.addListener(scheduleSnapshot);
+chrome.tabs.onDetached.addListener(scheduleSnapshot);
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  // 頻繁に飛ぶ title / favicon などは無視する (タイトルは記録しないため)
+  if (changeInfo.url || changeInfo.pinned || changeInfo.active || changeInfo.status === 'complete') {
+    scheduleSnapshot();
+  }
+});
+chrome.windows.onCreated.addListener(scheduleSnapshot);
+chrome.windows.onRemoved.addListener(scheduleSnapshot);
+chrome.windows.onFocusChanged.addListener(scheduleSnapshot);
+chrome.windows.onBoundsChanged.addListener(scheduleSnapshot);
+
+// ---- ピン留めタブの開き直し ----
 
 /** 開き直し: 同じウィンドウのピン留め・非アクティブ・URL commit 後にアンロード。 */
 async function reopenAsPinned(url, windowId) {
@@ -38,7 +56,9 @@ async function reopenAsPinned(url, windowId) {
   });
   await setPinUrl(created.id, url);
 
-  const loadedId = await waitForUrlCommit(created.id, url);
+  // ピン 1 本は短め (3 秒) で諦める。commit 前の discard は surrogate が
+  // about:blank を担い URL を失うため、必ずロード完了を待つ (lib/unload.js)。
+  const loadedId = await waitForLoadComplete(created.id, 12);
   if (loadedId == null) return created.id; // commit しなければ discard は諦める (タブは残す)
 
   const discarded = await chrome.tabs.discard(loadedId).catch(() => null);
@@ -102,9 +122,10 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   onTabRemoved(tabId, removeInfo).catch((error) => console.error('onRemoved failed', error));
 });
 
-// ---- 起動 / インストール時の再バインド ----
-// ブラウザ再起動や拡張の更新で tab id が変わった直後に、現在のピン留めタブから
-// 対応表を作り直す。表中の URL は「その時点の URL」= Chrome が復元した実 URL。
+// ---- 起動 / インストール時 ----
+// onStartup: 設定がオンならセッション復元 → その後でピン留めタブを再追跡
+// (復元したピンも含め、discard 差し替え後の surrogate ID で対応表を作る)。
+// onInstalled (拡張の更新・再読込) ではセッション復元は行わない。
 
 async function rebindIfEnabled() {
   const state = await loadState();
@@ -116,8 +137,23 @@ async function rebindIfEnabled() {
   }
 }
 
+async function onStartupFlow() {
+  const state = await loadState();
+  if (state.settings.restoreSessionOnStartup) {
+    try {
+      const result = await restoreSession();
+      if (result.restored) {
+        console.info('session restored:', JSON.stringify(result));
+      }
+    } catch (error) {
+      console.error('session restore failed', error);
+    }
+  }
+  await rebindIfEnabled();
+}
+
 chrome.runtime.onStartup.addListener(() => {
-  rebindIfEnabled();
+  onStartupFlow().catch((error) => console.error('startup failed', error));
 });
 chrome.runtime.onInstalled.addListener(() => {
   rebindIfEnabled();

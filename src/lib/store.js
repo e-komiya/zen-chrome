@@ -8,6 +8,8 @@ export const DEFAULT_SETTINGS = {
   reopenOnTabClose: true,
   // ブラウザ起動時にピン留めタブを再追跡する (再起動で tab id が変わるため)
   rebindPinsOnStartup: true,
+  // ブラウザ起動時に前回のウィンドウ構成 (複数窓・位置・タブ列) を復元する
+  restoreSessionOnStartup: false,
 };
 
 export function newId() {

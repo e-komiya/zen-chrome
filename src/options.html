@@ -88,10 +88,20 @@
     </span>
   </label>
 
+  <label class="block">
+    <input type="checkbox" id="restoreSessionOnStartup" />
+    <b>起動時に前回のウィンドウ構成を復元する</b>
+    <span class="desc">
+      ウィンドウの位置・サイズ・タブ並びを自動で記録しておき、次回のブラウザ起動時に
+      復元します。復元したタブは読み込み完了後にアンロードして、メモリを抑えます。
+      Chrome 自身が復元したタブ (前回のページを開く・ピンの自動復元) と重複する
+      ものは開き直しません。既定はオフです。
+    </span>
+  </label>
+
   <div class="status" id="status"></div>
 
   <p class="note">
-    セッション復元 (複数ウィンドウ) は今後追加予定です。<br />
     以前の Zen Pins パネルの保存データ (ピン / Essentials) は、このプロファイルの
     chrome.storage.local にそのまま残しています。移行か廃止かは設計報告で案内します。
   </p>
