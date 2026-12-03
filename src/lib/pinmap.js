@@ -52,3 +52,13 @@ export async function replacePinMap(entries) {
   }
   await writePinMap(map);
 }
+
+/** discard などでタブ ID が差し替わったときに、表の付け替えを 1 回の書き込みで行う。 */
+export async function movePinTab(oldId, newId) {
+  const map = await loadPinMap();
+  const url = map[oldId];
+  if (url === undefined) return;
+  delete map[oldId];
+  map[newId] = url;
+  await writePinMap(map);
+}

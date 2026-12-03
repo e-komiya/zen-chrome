@@ -3,7 +3,7 @@
 // UI は Chrome 純正の垂直タブ + その上部のピン留めセクション。この拡張は挙動だけを担う。
 
 import { loadState } from './lib/store.js';
-import { getPinUrl, setPinUrl, removePinTab } from './lib/pinmap.js';
+import { getPinUrl, setPinUrl, removePinTab, movePinTab } from './lib/pinmap.js';
 import { rebindPinnedTabs } from './lib/restore.js';
 
 // ツールバーのアイコン → 設定ページ
@@ -43,10 +43,10 @@ async function reopenAsPinned(url, windowId) {
 
   const discarded = await chrome.tabs.discard(loadedId).catch(() => null);
   // chrome.tabs.discard はタブを別 ID の surrogate に差し替える (実測)。
-  // 対応表を差し替え後の ID に付け替える。
+  // 表の付け替えは 1 回の書き込みで行う (remove→set の間に onRemoved が入ると
+  // 新 ID が一瞬未追跡になり、そのタイミングの close を見逃すため)。
   if (discarded && Number.isInteger(discarded.id) && discarded.id !== loadedId) {
-    await removePinTab(loadedId);
-    await setPinUrl(discarded.id, url);
+    await movePinTab(loadedId, discarded.id);
   }
   return created.id;
 }
