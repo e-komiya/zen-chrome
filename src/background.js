@@ -1,21 +1,15 @@
-// Service worker: ツールバーのボタンでサイドパネルを開く、URL を開く、
-// 起動時にピンを復元する。状態はサイドパネル側が chrome.storage.local に持つ。
-// ピン/Essentials から開いたタブは lib/tabmap.js の対応表 (storage.session) で追跡する。
+// Service worker: Chrome 純正のピン留めタブを追跡し、閉じられたら固定時の URL で
+// ピン留めの裏タブとして開き直す (アンロード化)。
+// UI は Chrome 純正の垂直タブ + その上部のピン留めセクション。この拡張は挙動だけを担う。
 
-import { loadState, normalizeUrl } from './lib/store.js';
-import { getAliveMappedTab, removeMappedTabByTabId, setMappedTab, loadTabMap } from './lib/tabmap.js';
-import { restorePinnedTabs } from './lib/restore.js';
+import { loadState } from './lib/store.js';
+import { getPinUrl, setPinUrl, removePinTab } from './lib/pinmap.js';
+import { rebindPinnedTabs } from './lib/restore.js';
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+// ツールバーのアイコン → 設定ページ
+chrome.action.onClicked.addListener(() => {
+  chrome.runtime.openOptionsPage().catch(() => {});
 });
-
-// SW が起きるたびに設定しておく（再起動後もアイコンクリックでパネルが開くように）
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-
-// パネルの開閉トグルで閉じたタブ（開き直さない対象）。tab id は再利用されるので
-// onRemoved で必ず消す。
-const closedViaPanel = new Set();
 
 /**
  * タブの実 URL が commit するまで待つ。discard は commit 前に行うと
@@ -36,154 +30,95 @@ async function waitForUrlCommit(tabId, target, attempts = 12) {
   return null;
 }
 
-/** 既に URL が一致するタブがあればそれを前面に。無ければ新しく開いて対応表に登録。 */
-async function openUrl(url, { activate = true } = {}) {
-  const target = normalizeUrl(url);
-  const mapped = await getAliveMappedTab(target);
-  if (mapped) {
-    // 対応表にいる = この拡張が開いたタブ。前面に出すだけ（URL は書き換えない）
-    if (activate) {
-      await chrome.tabs.update(mapped.id, { active: true });
-      if (mapped.windowId != null) await chrome.windows.update(mapped.windowId, { focused: true });
-    }
-    return mapped.id;
-  }
+/** 開き直し: 同じウィンドウのピン留め・非アクティブ・URL commit 後にアンロード。 */
+async function reopenAsPinned(url, windowId) {
+  const created = await chrome.tabs.create({ url, active: false, pinned: true, windowId }).catch(() => {
+    // windowId が既に無効な場合は最後のフォーカスウィンドウに届ける (窓ごと消えたとき)
+    return chrome.tabs.create({ url, active: false, pinned: true });
+  });
+  await setPinUrl(created.id, url);
 
-  // 手で開かれた同名 URL のタブがあれば使う（対応表には登録しない = 誤紐付け防止）
-  const tabs = await chrome.tabs.query({});
-  const existing = tabs.find((tab) => tab.url && normalizeUrl(tab.url) === target);
-  if (existing) {
-    if (activate) {
-      await chrome.tabs.update(existing.id, { active: true });
-      if (existing.windowId != null) await chrome.windows.update(existing.windowId, { focused: true });
-    }
-    return existing.id;
-  }
+  const loadedId = await waitForUrlCommit(created.id, url);
+  if (loadedId == null) return created.id; // commit しなければ discard は諦める (タブは残す)
 
-  const created = await chrome.tabs.create({ url, active: activate });
-  await setMappedTab(target, created.id);
+  const discarded = await chrome.tabs.discard(loadedId).catch(() => null);
+  // chrome.tabs.discard はタブを別 ID の surrogate に差し替える (実測)。
+  // 対応表を差し替え後の ID に付け替える。
+  if (discarded && Number.isInteger(discarded.id) && discarded.id !== loadedId) {
+    await removePinTab(loadedId);
+    await setPinUrl(discarded.id, url);
+  }
   return created.id;
 }
 
-async function openUrls(urls, options = {}) {
-  const list = [...new Set(urls.filter(Boolean))];
-  if (list.length === 0) return [];
+// ---- ピン留めの追跡 ----
+// 固定された瞬間の URL を記録する。固定後の遷移では書き換えない (= 中クリックで
+// 閉じたら「固定したときのページ」に戻る)。ロード中で URL が掴めないときは空文字を
+// マーカーとして置き、URL が判明した最初の onUpdated で埋める。
 
-  // 対応表にいる（=既に開いている）URL は作らない。二重作成防止。
-  const remaining = [];
-  for (const url of list) {
-    const mapped = await getAliveMappedTab(url);
-    if (mapped) continue;
-    remaining.push(url);
+async function trackPinnedChange(tabId, changeInfo, tab) {
+  if (changeInfo.pinned === true) {
+    const url = tab?.url || tab?.pendingUrl || '';
+    await setPinUrl(tabId, url && url !== 'about:blank' ? url : '');
+    return;
   }
-  if (remaining.length === 0) return [];
-
-  // まとめて開くときは最後の 1 枚だけアクティブにする（タブを奪わない）
-  const activate = options.activate ?? remaining.length === 1;
-  const ids = [];
-  for (const [index, url] of remaining.entries()) {
-    const isLast = index === remaining.length - 1;
-    ids.push(await openUrl(url, { activate: activate && isLast }));
+  if (changeInfo.pinned === false) {
+    await removePinTab(tabId);
+    return;
   }
-  return ids;
-}
-
-/** パネル行の左クリック: 開いていれば閉じる、閉じていれば開く。 */
-async function toggleUrl(url) {
-  const target = normalizeUrl(url);
-  const mapped = await getAliveMappedTab(target);
-  if (mapped) {
-    // パネル経由の close は開き直さない
-    closedViaPanel.add(mapped.id);
-    try {
-      await chrome.tabs.remove(mapped.id);
-    } catch {
-      closedViaPanel.delete(mapped.id);
+  if (tab?.pinned) {
+    // 固定済みタブのイベント: URL 未確定マーカーを埋める機会
+    const recorded = await getPinUrl(tabId);
+    if (recorded === '') {
+      const url = tab.url || tab.pendingUrl || '';
+      if (url && url !== 'about:blank') await setPinUrl(tabId, url);
     }
-    return { ok: true, closed: true, tabId: mapped.id };
   }
-  const id = await openUrl(url);
-  return { ok: true, closed: false, tabId: id };
 }
 
-/** パネル行の中クリック: 対応タブを固定 URL へ戻す。閉じていれば固定 URL で開く。 */
-async function resetUrl(url) {
-  const target = normalizeUrl(url);
-  const mapped = await getAliveMappedTab(target);
-  if (mapped) {
-    // セッション履歴を消す相当は Chrome 拡張から不可能なので、固定 URL へ遷移で代用
-    await chrome.tabs.update(mapped.id, { url: target, active: true });
-    if (mapped.windowId != null) await chrome.windows.update(mapped.windowId, { focused: true });
-    return { ok: true, reset: true, tabId: mapped.id };
-  }
-  const id = await openUrl(url);
-  return { ok: true, reset: false, tabId: id };
-}
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  trackPinnedChange(tabId, changeInfo, tab).catch((error) => console.error('track failed', error));
+});
 
-/** タブが閉じられたら: 対応を外し、タブバー側で閉じられた場合のみ裏で開き直す。 */
+// ---- 閉じられたら固定時 URL で開き直す ----
+
 async function onTabRemoved(tabId, removeInfo) {
-  const viaPanel = closedViaPanel.delete(tabId);
-  const map = await loadTabMap();
-  const url = Object.keys(map).find((key) => map[key] === tabId);
-  await removeMappedTabByTabId(tabId);
-  if (!url || viaPanel || removeInfo?.isWindowClosing) return;
+  const url = await getPinUrl(tabId);
+  await removePinTab(tabId);
+  if (!url) return; // 未追跡 / 固定解除済み / URL 未確定 → 触らない
+  if (removeInfo?.isWindowClosing) return; // ウィンドウごと終了するときは開き直さない
 
   const state = await loadState();
   if (!state.settings.reopenOnTabClose) return;
 
-  // 固定 URL を裏で開き直して、新しいタブ ID で対応付け直す
   try {
-    const created = await chrome.tabs.create({ url, active: false });
-    await setMappedTab(url, created.id);
-    // 実 URL が commit してから discard する (commit 前 discard は URL を失う実測)。
-    const loadedId = await waitForUrlCommit(created.id, url);
-    if (loadedId == null) return; // 時間内に commit しなければ discard 諦め (タブは残す)
-    const discarded = await chrome.tabs.discard(loadedId).catch(() => null);
-    // chrome.tabs.discard はタブを別 ID の surrogate に差し替える (実測)。
-    // 対応表を差し替え後の ID に更新する。
-    if (discarded && Number.isInteger(discarded.id) && discarded.id !== loadedId) {
-      await setMappedTab(url, discarded.id);
-    }
+    await reopenAsPinned(url, removeInfo?.windowId);
   } catch (error) {
     console.error('reopen failed', error);
   }
 }
 
-chrome.tabs.onRemoved.addListener(onTabRemoved);
-
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type === 'open-urls') {
-    openUrls(message.urls ?? [], message)
-      .then((ids) => sendResponse({ ok: true, ids }))
-      .catch((error) => sendResponse({ ok: false, error: String(error) }));
-    return true;
-  }
-
-  if (message?.type === 'toggle-url') {
-    toggleUrl(message.url ?? '')
-      .then((result) => sendResponse(result))
-      .catch((error) => sendResponse({ ok: false, error: String(error) }));
-    return true;
-  }
-
-  if (message?.type === 'reset-url') {
-    resetUrl(message.url ?? '')
-      .then((result) => sendResponse(result))
-      .catch((error) => sendResponse({ ok: false, error: String(error) }));
-    return true;
-  }
-
-  if (message?.type === 'open-panel') {
-    chrome.sidePanel
-      .open({ windowId: sender?.tab?.windowId })
-      .then(() => sendResponse({ ok: true }))
-      .catch((error) => sendResponse({ ok: false, error: String(error) }));
-    return true;
-  }
-
-  return false;
+chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+  onTabRemoved(tabId, removeInfo).catch((error) => console.error('onRemoved failed', error));
 });
 
+// ---- 起動 / インストール時の再バインド ----
+// ブラウザ再起動や拡張の更新で tab id が変わった直後に、現在のピン留めタブから
+// 対応表を作り直す。表中の URL は「その時点の URL」= Chrome が復元した実 URL。
+
+async function rebindIfEnabled() {
+  const state = await loadState();
+  if (!state.settings.rebindPinsOnStartup) return;
+  try {
+    await rebindPinnedTabs();
+  } catch (error) {
+    console.error('rebind failed', error);
+  }
+}
+
 chrome.runtime.onStartup.addListener(() => {
-  restorePinnedTabs().catch((error) => console.error('restore failed', error));
+  rebindIfEnabled();
+});
+chrome.runtime.onInstalled.addListener(() => {
+  rebindIfEnabled();
 });

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Zen Pins の設定</title>
+<style>
+  body {
+    font-family: system-ui, sans-serif;
+    margin: 0;
+    background: #1b1b25;
+    color: #e8e8f0;
+  }
+  main {
+    max-width: 34rem;
+    margin: 3rem auto;
+    padding: 0 1.5rem;
+  }
+  h1 {
+    font-size: 1.3rem;
+    margin: 0 0 .3rem;
+  }
+  .lead {
+    margin: 0 0 2rem;
+    color: #a9a9c2;
+    font-size: .9rem;
+    line-height: 1.6;
+  }
+  label.block {
+    display: block;
+    padding: 1rem 1.2rem;
+    margin: .8rem 0;
+    border: 1px solid #33334a;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  label.block:hover { border-color: #a394ff; }
+  label.block input[type="checkbox"] {
+    transform: scale(1.2);
+    margin-right: .7rem;
+    vertical-align: -2px;
+  }
+  label.block b { font-size: 1rem; }
+  label.block .desc {
+    display: block;
+    margin: .45rem 0 0 2.1rem;
+    color: #a9a9c2;
+    font-size: .85rem;
+    line-height: 1.6;
+  }
+  .status {
+    min-height: 1.4em;
+    margin-top: 1.2rem;
+    color: #a394ff;
+    font-size: .85rem;
+  }
+  .note {
+    margin-top: 2.5rem;
+    color: #8888a0;
+    font-size: .8rem;
+    line-height: 1.7;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Zen Pins</h1>
+  <p class="lead">
+    Chrome 純正の垂直タブとピン留めタブのための挙動拡張です。
+    ピンの操作自体は Chrome の機能 (タブの右クリック →「タブを固定」) を使います。
+  </p>
+
+  <label class="block">
+    <input type="checkbox" id="reopenOnTabClose" />
+    <b>ピン留めタブを閉じたら裏で開き直す</b>
+    <span class="desc">
+      タブバーや中クリックでピン留めタブを閉じたとき、固定したときの URL
+      をピン留めの裏タブ (アンロード状態) として開き直します。
+      ウィンドウをまるごと閉じたときは開き直しません。
+    </span>
+  </label>
+
+  <label class="block">
+    <input type="checkbox" id="rebindPinsOnStartup" />
+    <b>起動時にピン留めタブを再追跡する</b>
+    <span class="desc">
+      ブラウザの起動・拡張の更新後に、現在ピン留めされているタブを記録し直します。
+      通常はオンのままにしてください。
+    </span>
+  </label>
+
+  <div class="status" id="status"></div>
+
+  <p class="note">
+    セッション復元 (複数ウィンドウ) は今後追加予定です。<br />
+    以前の Zen Pins パネルの保存データ (ピン / Essentials) は、このプロファイルの
+    chrome.storage.local にそのまま残しています。移行か廃止かは設計報告で案内します。
+  </p>
+</main>
+<script src="options.js"></script>
+</body>
+</html>

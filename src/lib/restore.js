@@ -1,23 +1,17 @@
-// 起動時のピン復元。onStartup から呼ばれる。
-// 既に開いているタブは触らず、足りないピンだけ裏で開く（前面を奪わない）。
+// 起動時の再バインド。ブラウザ再起動で tab id は全て変わるため、
+// onStartup / onInstalled のタイミングで「現在ピン留めされているタブ」から
+// 対応表を作り直す。ブラウザセッション中の記録 (固定時 URL) はここでは触らない
+// — 表は session 領域なので再起動後は必ず空であり、衝突しない。
 
-import { loadState, normalizeUrl } from './store.js';
-import { setMappedTab } from './tabmap.js';
+import { replacePinMap } from './pinmap.js';
 
-export async function restorePinnedTabs() {
-  const state = await loadState();
-  if (!state.settings.restorePinsOnStartup || state.pins.length === 0) return [];
-
-  const openTabs = await chrome.tabs.query({});
-  const alreadyOpen = new Set(openTabs.map((tab) => (tab.url ? normalizeUrl(tab.url) : '')));
-
-  const opened = [];
-  for (const pin of state.pins) {
-    if (alreadyOpen.has(pin.url)) continue;
-    const tab = await chrome.tabs.create({ url: pin.url, active: false });
-    await setMappedTab(pin.url, tab.id);
-    alreadyOpen.add(pin.url);
-    opened.push(tab.id);
+export async function rebindPinnedTabs() {
+  const tabs = await chrome.tabs.query({ pinned: true });
+  const entries = {};
+  for (const tab of tabs) {
+    const url = tab.url || tab.pendingUrl || '';
+    if (url && url !== 'about:blank') entries[tab.id] = url;
   }
-  return opened;
+  await replacePinMap(entries);
+  return Object.keys(entries).length;
 }
