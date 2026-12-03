@@ -9,10 +9,41 @@ import { rebindPinnedTabs } from './lib/restore.js';
 import { captureSession, restoreSession } from './lib/session.js';
 import { waitForLoadComplete } from './lib/unload.js';
 import { unloadExpandedGroup, isExpansionTransition } from './lib/group-unload.js';
+import { TITLES_KEY, loadTitleMap } from './lib/titles.js';
+import { applyTitleToTab, shouldApplyTitle, applyTitlesToPinnedTabs } from './lib/title-apply.js';
 
-// ツールバーのアイコン → 設定ページ
-chrome.action.onClicked.addListener(() => {
-  chrome.runtime.openOptionsPage().catch(() => {});
+// ツールバーアイコン → ポップアップ (manifest の default_popup)。
+// 設定ページはポップアップ内の「設定」リンクから開く。
+
+// ---- ピンの表示名 (カスタムタイトル) の維持 ----
+// ポップアップで付けた表示名 (zen.titles.v1・URL → 名前) を document.title に反映し、
+// 読み込み完了やページ側のタイトル変更のたびに書き戻す。付け替えのためのマップは
+// storage.onChanged で抜けがないようにキャッシュを無効化する。
+
+let titlesCache = null;
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes[TITLES_KEY]) titlesCache = null;
+});
+
+async function titles() {
+  if (!titlesCache) titlesCache = await loadTitleMap();
+  return titlesCache;
+}
+
+async function maintainTitle(tabId, changeInfo, tab) {
+  // 名前未登録・適用済みなら shouldApplyTitle が false を返す。
+  // 書き換え後は Chrome が再び onUpdated(title) を吐くため、その次の比較で
+  // tab.title === 表示名 となり、以降のイベントでは何もしない。
+  const map = await titles();
+  if (!shouldApplyTitle(tab, map)) return;
+  await applyTitleToTab(tab.id, map[tab.url]).catch(() => {});
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  // ロード完了とタイトル変化の両方で書き戻しを試みる (頻度は低い・ピンのみ)
+  if (changeInfo.status === 'complete' || changeInfo.title || changeInfo.url) {
+    maintainTitle(tabId, changeInfo, tab).catch(() => {});
+  }
 });
 
 // ---- セッションの記録 ----
@@ -189,6 +220,14 @@ async function onStartupFlow() {
     }
   }
   await rebindIfEnabled();
+  // 再起動後も表示名を維持する (ロード済みのピンに限る。未ロードのピンは
+  // ユーザーが手に取ったときの onUpdated で書き換わる)
+  try {
+    const applied = await applyTitlesToPinnedTabs();
+    if (applied > 0) console.info('titles applied:', applied);
+  } catch (error) {
+    console.error('title apply failed', error);
+  }
 }
 
 chrome.runtime.onStartup.addListener(() => {
