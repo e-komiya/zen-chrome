@@ -1,19 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Zen Pins",
-  "version": "0.2.0",
-  "description": "Zen Browser 風のピンと Essentials を Chrome のサイドパネルで。ピンした URL はローカルに保存され、再起動後も残ります。",
+  "version": "0.3.0",
+  "description": "Chrome 純正の垂直タブ + ピン留めタブの挙動拡張。ピン留めタブを閉じても、固定したときの URL に自動で戻します。",
   "minimum_chrome_version": "137",
-  "permissions": ["storage", "tabs", "sidePanel", "favicon"],
+  "permissions": ["storage", "tabs"],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
-  "side_panel": {
-    "default_path": "sidepanel.html"
-  },
+  "options_page": "options.html",
   "action": {
-    "default_title": "Zen Pins",
+    "default_title": "Zen Pins の設定",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

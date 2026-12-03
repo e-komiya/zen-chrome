@@ -1,8 +1,8 @@
 {
   "name": "zen-chrome",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Zen Browser 風のピンと Essentials を Chrome のサイドパネルで",
+  "description": "Chrome 純正の垂直タブ + ピン留めタブの挙動拡張",
   "type": "module",
   "scripts": {
     "icons": "node scripts/gen-icons.mjs",
