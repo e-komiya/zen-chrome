@@ -6,6 +6,7 @@ import { loadState, saveState } from './lib/store.js';
 const $reopen = document.getElementById('reopenOnTabClose');
 const $rebind = document.getElementById('rebindPinsOnStartup');
 const $restore = document.getElementById('restoreSessionOnStartup');
+const $groupUnload = document.getElementById('unloadGroupTabsOnExpand');
 const $status = document.getElementById('status');
 
 let statusTimer = null;
@@ -22,6 +23,7 @@ async function render() {
   $reopen.checked = state.settings.reopenOnTabClose;
   $rebind.checked = state.settings.rebindPinsOnStartup;
   $restore.checked = state.settings.restoreSessionOnStartup;
+  $groupUnload.checked = state.settings.unloadGroupTabsOnExpand;
 }
 
 async function onChange() {
@@ -29,6 +31,7 @@ async function onChange() {
   state.settings.reopenOnTabClose = $reopen.checked;
   state.settings.rebindPinsOnStartup = $rebind.checked;
   state.settings.restoreSessionOnStartup = $restore.checked;
+  state.settings.unloadGroupTabsOnExpand = $groupUnload.checked;
   await saveState(state);
   flash('保存しました');
 }
@@ -36,4 +39,5 @@ async function onChange() {
 $reopen.addEventListener('change', onChange);
 $rebind.addEventListener('change', onChange);
 $restore.addEventListener('change', onChange);
+$groupUnload.addEventListener('change', onChange);
 render();

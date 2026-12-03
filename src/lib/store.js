@@ -10,6 +10,10 @@ export const DEFAULT_SETTINGS = {
   rebindPinsOnStartup: true,
   // ブラウザ起動時に前回のウィンドウ構成 (複数窓・位置・タブ列) を復元する
   restoreSessionOnStartup: false,
+  // タブグループの展開 (保存グループを開く・折りたたみ解除) で、非アクティブタブをアンロードする
+  // 既定オン: 依頼自体が「まとめて開くときはアンロード」のため。ユーザーの展開操作への反応で
+  // 自動発動ではなく、クリックで即再読み込みできる。セッション復元 (勝手に窓が開く) とは性質が違う。
+  unloadGroupTabsOnExpand: true,
 };
 
 export function newId() {

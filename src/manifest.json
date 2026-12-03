@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Zen Pins",
-  "version": "0.4.0",
-  "description": "Chrome 純正の垂直タブ + ピン留めタブの挙動拡張。ピン留めタブを閉じても固定したときの URL に自動で戻し、ピンには好きな表示名を付けられます。起動時のウィンドウ構成復元 (オプション) も備えます。",
+  "version": "0.6.0",
+  "description": "Chrome 純正の垂直タブ + ピン留めタブの挙動拡張。ピン留めタブを閉じても、固定したときの URL に自動で戻し、ピンには好きな表示名を付けられます。起動時のウィンドウ構成復元 (オプション) や、タブグループ展開時のアンロード化も備えます。",
   "minimum_chrome_version": "137",
-  "permissions": ["storage", "tabs", "scripting"],
+  "permissions": ["storage", "tabs", "tabGroups", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*", "file://*/*"],
   "background": {
     "service_worker": "background.js",
