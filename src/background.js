@@ -11,6 +11,15 @@ import { waitForLoadComplete } from './lib/unload.js';
 import { unloadExpandedGroup, isExpansionTransition } from './lib/group-unload.js';
 import { TITLES_KEY, loadTitleMap } from './lib/titles.js';
 import { applyTitleToTab, shouldApplyTitle, applyTitlesToPinnedTabs } from './lib/title-apply.js';
+import {
+  maybeDedupeNewTab,
+  noteTabCreatedById,
+  isPendingNewTab,
+  stopTrackingNewTab,
+  noteTabRemoved,
+  markExtensionManaged,
+  suppressDedupe,
+} from './lib/dedupe.js';
 
 // ツールバーアイコン → ポップアップ (manifest の default_popup)。
 // 設定ページはポップアップ内の「設定」リンクから開く。
@@ -43,6 +52,31 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   // ロード完了とタイトル変化の両方で書き戻しを試みる (頻度は低い・ピンのみ)
   if (changeInfo.status === 'complete' || changeInfo.title || changeInfo.url) {
     maintainTitle(tabId, changeInfo, tab).catch(() => {});
+  }
+});
+
+// ---- 同じ URL の重複オープン防止 (既存タブへフォーカス) ----
+// 新しいタブの onCreated (pendingUrl) と URL commit (onUpdated) の両方で判定する
+// (リダイレクト後の最終 URL でも寄せる)。検出したら既存タブを前面に出して新規タブを
+// 閉じる。閉じるのは新しく開いた方だけ (ピン留めタブは絶対に閉じない)。
+
+chrome.tabs.onCreated.addListener((tab) => {
+  if (!Number.isInteger(tab?.id)) return;
+  noteTabCreatedById(tab.id); // 「開いた直後」の追跡開始 (リダイレクト追いは complete まで)
+  const url = tab.pendingUrl || tab.url || '';
+  if (url) {
+    maybeDedupeNewTab(tab.id, url).catch((error) => console.error('dedupe(onCreated) failed', error));
+  }
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === 'complete') {
+    stopTrackingNewTab(tabId); // ここで追跡終了 → 以後の遷移は「既存タブの操作」として寄せない
+    return;
+  }
+  if (!isPendingNewTab(tabId)) return; // 既存タブの遷移には干渉しない
+  if (changeInfo.url) {
+    maybeDedupeNewTab(tabId, changeInfo.url).catch((error) => console.error('dedupe(onUpdated) failed', error));
   }
 });
 
@@ -86,6 +120,7 @@ async function reopenAsPinned(url, windowId) {
     // windowId が既に無効な場合は最後のフォーカスウィンドウに届ける (窓ごと消えたとき)
     return chrome.tabs.create({ url, active: false, pinned: true });
   });
+  markExtensionManaged(created.id); // 重複検出に干渉させない (ピン留め条件でも弾くが二重の保安)
   await setPinUrl(created.id, url);
 
   // ピン 1 本は短め (3 秒) で諦める。commit 前の discard は surrogate が
@@ -151,6 +186,7 @@ async function onTabRemoved(tabId, removeInfo) {
 }
 
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+  noteTabRemoved(tabId);
   onTabRemoved(tabId, removeInfo).catch((error) => console.error('onRemoved failed', error));
 });
 
@@ -211,6 +247,7 @@ async function onStartupFlow() {
   const state = await loadState();
   if (state.settings.restoreSessionOnStartup) {
     try {
+      suppressDedupe(30_000); // 復元で一括生成するタブを重複検出から守る
       const result = await restoreSession();
       if (result.restored) {
         console.info('session restored:', JSON.stringify(result));
