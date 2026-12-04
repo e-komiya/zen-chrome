@@ -110,6 +110,18 @@
     </span>
   </label>
 
+  <label class="block">
+    <input type="checkbox" id="dedupeFocusExistingTab" />
+    <b>同じ URL のタブを二度開かない (既存タブへフォーカス)</b>
+    <span class="desc">
+      同じページを開いたとき、すでに開いているタブへフォーカスを移して、新しく
+      開いた方を閉じます。URL はクエリまで完全一致で判定し (#以降の差は同一視)、
+      ピン留めタブは閉じません。リンクを事前に横取りすることはできないため、
+      一瞬開いてすぐ閉じる見え方になります。意図的に同じページを 2 枚開きたい
+      ときはこの設定をオフにしてください。既定はオンです。
+    </span>
+  </label>
+
   <div class="status" id="status"></div>
 
   <p class="note">

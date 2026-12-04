@@ -5,6 +5,7 @@
 // 1 つも残らないウィンドウ。
 
 import { unloadAfterLoad } from './unload.js';
+import { markExtensionManaged } from './dedupe.js';
 
 export const SESSION_KEY = 'zen.session.v1';
 
@@ -112,7 +113,10 @@ async function fillWindow(windowId, plan, preferFirstWhenNoTarget) {
     const created = await chrome.tabs
       .create({ windowId, url: tab.url, active: false, pinned: tab.pinned })
       .catch(() => null);
-    if (created) made.push({ id: created.id, url: tab.url });
+    if (created) {
+      markExtensionManaged(created.id); // 復元で作ったタブは重複検出に干渉させない
+      made.push({ id: created.id, url: tab.url });
+    }
   }
   const target =
     plan.reuse.find((tab) => tab.url === plan.activate) ??
