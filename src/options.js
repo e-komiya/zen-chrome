@@ -7,12 +7,19 @@ import {
   loadEssentials,
   addSet,
   deleteSet,
-  openSet,
-  convertSetToPins,
   captureWindowTabs,
   recordDecision,
   pendingV1Sets,
 } from './lib/essentials.js';
+
+// タブを開く操作 (openSet / convertSetToPins) は options のコンテキストで直接
+// 実行しない。SW で実行させる (SW 側 dedupe の管理印を正しく付けるため)。
+// 詳細は background.js の runtime.onMessage ハンドラのコメントを参照。
+async function runInWorker(msg) {
+  const res = await chrome.runtime.sendMessage(msg);
+  if (!res?.ok) throw new Error(res?.error || 'バックグラウンドでの処理に失敗しました');
+  return res;
+}
 
 const $reopen = document.getElementById('reopenOnTabClose');
 const $rebind = document.getElementById('rebindPinsOnStartup');
@@ -95,11 +102,11 @@ async function renderEssentials() {
   for (const set of payload.sets) {
     const li = setRow(set, {
       開く: async () => {
-        await openSet(set);
+        await runInWorker({ type: 'zen-essentials-open', set });
         flash(`「${set.name}」をタブグループで開きました`);
       },
       'ピンへ変換': async () => {
-        await convertSetToPins(set);
+        await runInWorker({ type: 'zen-essentials-convert', set });
         await deleteSet(set.id);
         flash(`「${set.name}」をピン留めタブに変換しました`);
         await renderEssentials();
@@ -150,7 +157,7 @@ async function renderMigration() {
         await render();
       },
       'ピンへ変換': async () => {
-        await convertSetToPins(v1Set);
+        await runInWorker({ type: 'zen-essentials-convert', set: v1Set });
         await recordDecision(v1Set.id, 'pins');
         flash(`「${v1Set.name}」をピン留めタブに変換しました`);
         await render();

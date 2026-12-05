@@ -25,6 +25,8 @@ import {
   MIGRATION_KEY,
   loadEssentials,
   openSetById,
+  openSet,
+  convertSetToPins,
 } from './lib/essentials.js';
 
 // ツールバーアイコン → ポップアップ (manifest の default_popup)。
@@ -248,37 +250,46 @@ const ESSENTIALS_MENU_ROOT = 'zen-essentials-root';
 const ESSENTIALS_MENU_MANAGE = 'zen-essentials-manage';
 const ESSENTIALS_MENU_PREFIX = 'zen-essentials-set:';
 
+let rebuildingEssentialsMenus = false;
 async function rebuildEssentialsMenus() {
-  await chrome.contextMenus.removeAll().catch(() => {});
-  chrome.contextMenus.create({
-    id: ESSENTIALS_MENU_ROOT,
-    title: 'Essentials を開く',
-    contexts: ['action'],
-  });
-  const { sets } = await loadEssentials();
-  if (sets.length === 0) {
+  // SW 起動直後の top-level 実行と storage 変更トリガーの競合を防ぐ。
+  // 後続の呼び出しはスキップしてよい (次の storage 変化で再度作り直る)。
+  if (rebuildingEssentialsMenus) return;
+  rebuildingEssentialsMenus = true;
+  try {
+    await chrome.contextMenus.removeAll().catch(() => {});
     chrome.contextMenus.create({
-      id: 'zen-essentials-empty',
-      parentId: ESSENTIALS_MENU_ROOT,
-      title: 'セットがありません (管理画面で作成)',
+      id: ESSENTIALS_MENU_ROOT,
+      title: 'Essentials を開く',
       contexts: ['action'],
     });
-  } else {
-    for (const set of sets) {
+    const { sets } = await loadEssentials();
+    if (sets.length === 0) {
       chrome.contextMenus.create({
-        id: `${ESSENTIALS_MENU_PREFIX}${set.id}`,
+        id: 'zen-essentials-empty',
         parentId: ESSENTIALS_MENU_ROOT,
-        title: set.name,
+        title: 'セットがありません (管理画面で作成)',
         contexts: ['action'],
       });
+    } else {
+      for (const set of sets) {
+        chrome.contextMenus.create({
+          id: `${ESSENTIALS_MENU_PREFIX}${set.id}`,
+          parentId: ESSENTIALS_MENU_ROOT,
+          title: set.name,
+          contexts: ['action'],
+        });
+      }
     }
+    chrome.contextMenus.create({
+      id: ESSENTIALS_MENU_MANAGE,
+      parentId: ESSENTIALS_MENU_ROOT,
+      title: '管理…',
+      contexts: ['action'],
+    });
+  } finally {
+    rebuildingEssentialsMenus = false;
   }
-  chrome.contextMenus.create({
-    id: ESSENTIALS_MENU_MANAGE,
-    parentId: ESSENTIALS_MENU_ROOT,
-    title: '管理…',
-    contexts: ['action'],
-  });
 }
 
 chrome.contextMenus.onClicked.addListener((info) => {
@@ -292,6 +303,34 @@ chrome.contextMenus.onClicked.addListener((info) => {
     openSetById(setId).catch((error) => console.error('essentials openSet failed', error));
   }
 });
+
+// options ページからの副作用依頼は SW コンテキストで実行する。
+// openSet / convertSetToPins が開くタブは markExtensionManaged で dedupe
+// (重複検出) の対象外にするが、この印はモジュールのインメモリ Set。options 側で
+// 直接呼ぶと印が options の別インスタンスに付き、SW の dedupe が拡張が開いた
+// タブを「ユーザーが開いた重複」と誤認して閉じてしまう (v0.8.2 以前のバグ)。
+// そのためタブを開く操作はすべて SW で実行し、印を SW 側の Set に付ける。
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === 'zen-essentials-open') {
+    openSet(msg.set)
+      .then(() => sendResponse({ ok: true }), (error) => sendResponse({ ok: false, error: String(error?.message || error) }))
+      .catch(() => {});
+    return true; // sendResponse を非同期で使う
+  }
+  if (msg?.type === 'zen-essentials-convert') {
+    convertSetToPins(msg.set)
+      .then(() => sendResponse({ ok: true }), (error) => sendResponse({ ok: false, error: String(error?.message || error) }))
+      .catch(() => {});
+    return true;
+  }
+  return false; // 他のメッセージは無視 (応答しない)
+});
+
+// SW が起動するたびに必ず作り直す (removeAll してから登録するので重複しない)。
+// メニューはブラウザ側に残るが、拡張の再読込 (同一バージョンの loadUnpacked 等)
+// で消えることがある。起動時にも登録して、どの再読込経路でも自己治癒させる。
+// (SW 起動は必ずこの行を実行するので、onInstalled/onStartup での呼び出しは不要)
+rebuildEssentialsMenus().catch((error) => console.error('menus rebuild failed', error));
 
 // ---- 起動 / インストール時 ----
 // onStartup: 設定がオンならセッション復元 → その後でピン留めタブを再追跡
@@ -333,10 +372,8 @@ async function onStartupFlow() {
 }
 
 chrome.runtime.onStartup.addListener(() => {
-  rebuildEssentialsMenus().catch((error) => console.error('menus rebuild failed', error));
   onStartupFlow().catch((error) => console.error('startup failed', error));
 });
 chrome.runtime.onInstalled.addListener(() => {
-  rebuildEssentialsMenus().catch((error) => console.error('menus rebuild failed', error));
   rebindIfEnabled();
 });
