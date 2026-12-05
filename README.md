@@ -204,3 +204,28 @@ npm run build          # dist/unpacked と dist/zen-pins-0.4.0.zip を作る
   区別が要るのはウィンドウ終了 (`removeInfo.isWindowClosing`) のみ
 - MV3 service worker はイベントから約 30 秒でサスペンドするが、記録の
   debounce (1.5 秒) はその idle ウィンドウ内で必ず収まるため、取りこぼしない
+
+## desktoppc 自動配布 (自己ホスト CRX + ポリシー)
+
+desktoppc の Chrome には拡張 ID 固定の CRX を tailnet HTTP から配布し、`ExtensionInstallForcelist` ポリシーで自動インストール・自動更新している。
+
+- 拡張 ID: `ndaplljimmdemdlcehjflfmpoibilogn` (秘密鍵から派生・不変)
+- 秘密鍵: `~/secrets/zen-pins-crx-pkcs8.pem` (PKCS#8。repo には入れない。紛失すると同 ID で配布できなくなる)
+- 配布サーバー: systemd user サービス `zen-pins-update-server` (python http.server・`http://100.72.69.78:8092`・ドキュメントルート `~/srv/zen-pins`)
+- desktoppc 側ポリシー: `HKCU\Software\Policies\Google\Chrome\ExtensionInstallForcelist` → `ndaplljimmdemdlcehjflfmpoibilogn` = `http://100.72.69.78:8092/updates.xml`
+- a3 で新しい版を検証したら、下の手順で desktoppc も新版が自動で届く (Chrome が更新を確認するタイミング = 起動時/約5時間毎/終了時)
+
+### 新版の配布手順
+
+```bash
+cd ~/zen-chrome
+npm run build                                   # 1. dist/unpacked を最新 src からビルド
+# manifest.json の version を上げておく
+DISPLAY=:21 google-chrome-stable --user-data-dir=/tmp/chrome-pack-profile \
+  --pack-extension=$PWD/dist/unpacked \
+  --pack-extension-key=$HOME/secrets/zen-pins-crx-pkcs8.pem   # 2. CRX 作成
+cp dist/unpacked.crx ~/srv/zen-pins/zen-pins.crx              # 3. 差し替え
+# 4. ~/srv/zen-pins/updates.xml の version 属性を同じ版に更新
+```
+
+desktoppc の Chrome が次に更新確認した時点で自動更新される。
