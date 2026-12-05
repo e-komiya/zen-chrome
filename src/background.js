@@ -20,6 +20,12 @@ import {
   markExtensionManaged,
   suppressDedupe,
 } from './lib/dedupe.js';
+import {
+  ESSENTIALS_V2_KEY,
+  MIGRATION_KEY,
+  loadEssentials,
+  openSetById,
+} from './lib/essentials.js';
 
 // ツールバーアイコン → ポップアップ (manifest の default_popup)。
 // 設定ページはポップアップ内の「設定」リンクから開く。
@@ -32,6 +38,10 @@ import {
 let titlesCache = null;
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes[TITLES_KEY]) titlesCache = null;
+  // Essentials セットの増減では action 右クリックメニューを作り直す
+  if (area === 'local' && (changes[ESSENTIALS_V2_KEY] || changes[MIGRATION_KEY])) {
+    rebuildEssentialsMenus().catch((error) => console.error('menus rebuild failed', error));
+  }
 });
 
 async function titles() {
@@ -228,6 +238,61 @@ chrome.tabGroups.onRemoved.addListener((group) => {
   groupCollapsed.delete(group.id);
 });
 
+// ---- Essentials v2: ツールバーアイコン右クリックの「Essentials を開く」 ----
+// Item 45 (B 主軸)。セットの実体は zen.essentials.v2 (lib/essentials.js)。
+// クリックで純正タブグループ化 + 先頭 1 枚前面 + 残りアンロード (openSet)。
+// メニューはブラウザ側に登録が残るため SW のサスペンドで消えない。
+// 再構築トリガー: インストール/起動時と v2 ストレージ変更時。
+
+const ESSENTIALS_MENU_ROOT = 'zen-essentials-root';
+const ESSENTIALS_MENU_MANAGE = 'zen-essentials-manage';
+const ESSENTIALS_MENU_PREFIX = 'zen-essentials-set:';
+
+async function rebuildEssentialsMenus() {
+  await chrome.contextMenus.removeAll().catch(() => {});
+  chrome.contextMenus.create({
+    id: ESSENTIALS_MENU_ROOT,
+    title: 'Essentials を開く',
+    contexts: ['action'],
+  });
+  const { sets } = await loadEssentials();
+  if (sets.length === 0) {
+    chrome.contextMenus.create({
+      id: 'zen-essentials-empty',
+      parentId: ESSENTIALS_MENU_ROOT,
+      title: 'セットがありません (管理画面で作成)',
+      contexts: ['action'],
+    });
+  } else {
+    for (const set of sets) {
+      chrome.contextMenus.create({
+        id: `${ESSENTIALS_MENU_PREFIX}${set.id}`,
+        parentId: ESSENTIALS_MENU_ROOT,
+        title: set.name,
+        contexts: ['action'],
+      });
+    }
+  }
+  chrome.contextMenus.create({
+    id: ESSENTIALS_MENU_MANAGE,
+    parentId: ESSENTIALS_MENU_ROOT,
+    title: '管理…',
+    contexts: ['action'],
+  });
+}
+
+chrome.contextMenus.onClicked.addListener((info) => {
+  const id = info?.menuItemId;
+  if (id === ESSENTIALS_MENU_MANAGE || id === 'zen-essentials-empty') {
+    chrome.runtime.openOptionsPage().catch(() => {});
+    return;
+  }
+  if (typeof id === 'string' && id.startsWith(ESSENTIALS_MENU_PREFIX)) {
+    const setId = id.slice(ESSENTIALS_MENU_PREFIX.length);
+    openSetById(setId).catch((error) => console.error('essentials openSet failed', error));
+  }
+});
+
 // ---- 起動 / インストール時 ----
 // onStartup: 設定がオンならセッション復元 → その後でピン留めタブを再追跡
 // (復元したピンも含め、discard 差し替え後の surrogate ID で対応表を作る)。
@@ -268,8 +333,10 @@ async function onStartupFlow() {
 }
 
 chrome.runtime.onStartup.addListener(() => {
+  rebuildEssentialsMenus().catch((error) => console.error('menus rebuild failed', error));
   onStartupFlow().catch((error) => console.error('startup failed', error));
 });
 chrome.runtime.onInstalled.addListener(() => {
+  rebuildEssentialsMenus().catch((error) => console.error('menus rebuild failed', error));
   rebindIfEnabled();
 });

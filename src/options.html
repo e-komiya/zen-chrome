@@ -59,6 +59,56 @@
     font-size: .8rem;
     line-height: 1.7;
   }
+  section {
+    margin-top: 3rem;
+    border-top: 1px solid #33334a;
+    padding-top: 1.5rem;
+  }
+  section h2 {
+    font-size: 1.05rem;
+    margin: 0 0 .4rem;
+  }
+  ul.sets {
+    list-style: none;
+    margin: 1rem 0 0;
+    padding: 0;
+  }
+  ul.sets li {
+    padding: .8rem 1rem;
+    margin: .5rem 0;
+    border: 1px solid #33334a;
+    border-radius: 10px;
+  }
+  ul.sets .meta {
+    color: #a9a9c2;
+    font-size: .8rem;
+    margin: .2rem 0 .5rem;
+  }
+  ul.sets .actions button {
+    margin-right: .5rem;
+  }
+  .newset {
+    display: flex;
+    gap: .6rem;
+    margin-top: 1rem;
+  }
+  .newset input {
+    flex: 1;
+    background: #23233a;
+    border: 1px solid #33334a;
+    border-radius: 8px;
+    padding: .5rem .8rem;
+    color: #e8e8f0;
+  }
+  button {
+    background: #2a2a44;
+    border: 1px solid #44446a;
+    border-radius: 8px;
+    padding: .45rem .8rem;
+    color: #e8e8f0;
+    cursor: pointer;
+  }
+  button:hover { border-color: #a394ff; }
 </style>
 </head>
 <body>
@@ -124,9 +174,38 @@
 
   <div class="status" id="status"></div>
 
+  <!-- ======== Item 45: 旧パネル Essentials の一回限り移行パネル ======== -->
+  <section id="migration" hidden>
+    <h2>旧パネルの Essentials を移行する</h2>
+    <p class="lead">
+      以前の Zen Pins パネルに保存されていた Essentials セットが見つかりました。
+      それぞれ「引き継ぐ」(Essentials v2 へコピー) /「ピンへ変換」/「破棄」を
+      選んでください。旧データ (zen.state.v1) 自体はどの選択でも書き換えません。
+      全セットの判定が済むとこの案内は二度と表示されません。
+    </p>
+    <ul id="migrationList" class="sets"></ul>
+  </section>
+
+  <!-- ======== Item 45: Essentials (名前付きタブグループ) の管理 ======== -->
+  <section id="essentials">
+    <h2>Essentials</h2>
+    <p class="lead">
+      名前を付けた URL セットです。ツールバーの Zen Pins アイコンを右クリック
+      →「Essentials を開く」から選ぶと、純正のタブグループとして開きます
+      (先頭 1 枚だけ前面、残りは読み込み完了後にアンロード)。
+    </p>
+    <div class="newset">
+      <input type="text" id="newSetName" placeholder="新しいセット名 (例: 仕事)" />
+      <button type="button" id="captureNow">このウィンドウのタブから作成</button>
+    </div>
+    <ul id="setList" class="sets"></ul>
+  </section>
+
   <p class="note">
     以前の Zen Pins パネルの保存データ (ピン / Essentials) は、このプロファイルの
-    chrome.storage.local にそのまま残しています。移行か廃止かは設計報告で案内します。
+    chrome.storage.local にそのまま残しています。Essentials は上の移行パネルで
+    判断できます。ピン記録 (旧パネル分) は現行のピン追跡とは独立しており、
+    触っていません。
   </p>
 </main>
 <script type="module" src="options.js"></script>
